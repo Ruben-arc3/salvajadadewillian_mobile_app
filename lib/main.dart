@@ -147,7 +147,7 @@ class _LoginState extends State<Login> {
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
-                    const Text('Pedidos, caja e inventario desde el celular.'),
+                    const Text('Ventas, caja e inventario desde el celular.'),
                     const SizedBox(height: 22),
                     TextField(
                       controller: name,
@@ -253,8 +253,6 @@ class _ShellState extends State<Shell> {
       await sync.syncNow();
       section = 'catálogo';
       await widget.database.cacheCatalog(await widget.api.catalog());
-      section = 'pedidos';
-      await widget.database.saveOrders(await widget.api.orders());
       section = 'inventario';
       await widget.database.cacheIngredients(await widget.api.inventory());
       if (mounted) setState(() => refreshError = null);
@@ -272,7 +270,6 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     sync.dispose();
-    widget.api.close();
     super.dispose();
   }
 
@@ -282,14 +279,9 @@ class _ShellState extends State<Shell> {
       Home(
         database: widget.database,
         api: widget.api,
+        sync: sync,
         online: online,
         refreshError: refreshError,
-        onRefresh: refresh,
-      ),
-      Orders(
-        database: widget.database,
-        api: widget.api,
-        sync: sync,
         onRefresh: refresh,
       ),
       Reports(api: widget.api, database: widget.database, sync: sync),
@@ -315,11 +307,6 @@ class _ShellState extends State<Shell> {
             label: 'Inicio',
           ),
           NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Pedidos',
-          ),
-          NavigationDestination(
             icon: Icon(Icons.analytics_outlined),
             selectedIcon: Icon(Icons.analytics),
             label: 'Ventas',
@@ -341,12 +328,14 @@ class Home extends StatelessWidget {
     super.key,
     required this.database,
     required this.api,
+    required this.sync,
     required this.online,
     required this.refreshError,
     required this.onRefresh,
   });
   final PosDatabase database;
   final ApiClient api;
+  final SyncCoordinator sync;
   final bool online;
   final String? refreshError;
   final Future<void> Function() onRefresh;
@@ -394,15 +383,34 @@ class Home extends StatelessWidget {
             ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Sale(
+                  database: database,
+                  sync: sync,
+                  api: api,
+                  onSaleSaved: onRefresh,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.add),
+            label: const Text('Agregar venta'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+            ),
+          ),
+          const SizedBox(height: 10),
           FutureBuilder<Map<String, dynamic>>(
             future: api.dashboard(),
             builder: (context, s) {
               final income =
                   s.data?['income'] as Map<String, dynamic>? ?? const {};
-              final orders =
-                  s.data?['orders'] as Map<String, dynamic>? ?? const {};
               final alerts =
                   s.data?['alerts'] as List<dynamic>? ?? const <dynamic>[];
+              final salesByOrigin =
+                  s.data?['sales_by_origin'] as List<dynamic>? ?? const [];
               return Column(
                 children: [
                   GridView.count(
@@ -420,25 +428,70 @@ class Home extends StatelessWidget {
                         color: green,
                       ),
                       Metric(
-                        title: 'Recibidos',
-                        value: (orders['recibidos'] ?? 0).toString(),
-                        icon: Icons.inbox,
+                        title: 'Ventas',
+                        value: (income['tickets'] ?? 0).toString(),
+                        icon: Icons.receipt_long,
                         color: Colors.blue,
                       ),
                       Metric(
-                        title: 'Terminados',
-                        value: (orders['terminados'] ?? 0).toString(),
-                        icon: Icons.done_all,
-                        color: orange,
+                        title: 'Efectivo',
+                        value: cash(income['efectivo']),
+                        icon: Icons.payments_outlined,
+                        color: green,
                       ),
                       Metric(
-                        title: 'Entregados',
-                        value: (orders['entregados'] ?? 0).toString(),
-                        icon: Icons.delivery_dining,
+                        title: 'Transferencia',
+                        value: cash(income['transferencia']),
+                        icon: Icons.account_balance,
                         color: green,
                       ),
                     ],
                   ),
+                  if (salesByOrigin.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Ventas de hoy por origen',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 5),
+                            ...salesByOrigin.map((value) {
+                              final row = value as Map<String, dynamic>;
+                              final source = row['source']?.toString();
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 3,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      source == 'WHATSAPP'
+                                          ? 'WhatsApp'
+                                          : 'Local',
+                                    ),
+                                    Text(
+                                      '${row['tickets'] ?? 0} ventas · ${cash(row['total'])}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (alerts.isNotEmpty)
                     Card(
                       color: const Color(0xFFFFF1E8),
@@ -528,28 +581,6 @@ class Home extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Pedidos recientes',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          StreamBuilder<List<CachedOrder>>(
-            stream: database.watchOrders(),
-            builder: (context, s) {
-              final rows = (s.data ?? const <CachedOrder>[])
-                  .where((order) => order.status != 'ENTREGADO')
-                  .take(5)
-                  .toList();
-              if (rows.isEmpty) {
-                return const EmptyCard('Los pedidos aparecerán aquí.');
-              }
-              return Column(
-                children: rows.map((row) => OrderCard(order: row)).toList(),
-              );
-            },
           ),
         ],
       ),
@@ -913,40 +944,38 @@ class OrderCard extends StatelessWidget {
                 style: const TextStyle(color: Colors.black54),
               ),
             const Divider(height: 20),
-            ...items
-                .take(4)
-                .map((item) {
-                  if (item is! Map) return const Text('Producto');
-                  final modifiers = item['modifiers'];
-                  final notes = item['notes']?.toString() ?? '';
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${item['quantity'] ?? 1} × ${item['name'] ?? 'Producto'}',
-                        ),
-                        if (modifiers is List && modifiers.isNotEmpty)
-                          Text(
-                            'Adiciones: ${modifiers.join(', ')}',
-                            style: const TextStyle(
-                              color: Colors.black54,
-                              fontSize: 12,
-                            ),
-                          ),
-                        if (notes.isNotEmpty)
-                          Text(
-                            'Indicaciones: $notes',
-                            style: const TextStyle(
-                              color: Colors.black54,
-                              fontSize: 12,
-                            ),
-                          ),
-                      ],
+            ...items.take(4).map((item) {
+              if (item is! Map) return const Text('Producto');
+              final modifiers = item['modifiers'];
+              final notes = item['notes']?.toString() ?? '';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${item['quantity'] ?? 1} × ${item['name'] ?? 'Producto'}',
                     ),
-                  );
-                }),
+                    if (modifiers is List && modifiers.isNotEmpty)
+                      Text(
+                        'Adiciones: ${modifiers.join(', ')}',
+                        style: const TextStyle(
+                          color: Colors.black54,
+                          fontSize: 12,
+                        ),
+                      ),
+                    if (notes.isNotEmpty)
+                      Text(
+                        'Indicaciones: $notes',
+                        style: const TextStyle(
+                          color: Colors.black54,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }),
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1019,11 +1048,13 @@ class Sale extends StatefulWidget {
     required this.sync,
     required this.api,
     this.asOrder = false,
+    this.onSaleSaved,
   });
   final PosDatabase database;
   final SyncCoordinator sync;
   final ApiClient api;
   final bool asOrder;
+  final Future<void> Function()? onSaleSaved;
   @override
   State<Sale> createState() => _SaleState();
 }
@@ -1171,6 +1202,7 @@ class _SaleState extends State<Sale> {
         transfer: payment['transfer']!,
         deliveryFee: options['delivery_fee'] as int? ?? 0,
         modality: options['modality'] as String? ?? 'LOCAL',
+        source: options['source'] as String? ?? 'LOCAL',
         customer: options['customer'] as String? ?? '',
         address: options['address'] as String? ?? '',
         note: '',
@@ -1178,6 +1210,7 @@ class _SaleState extends State<Sale> {
       cart.clear();
       await widget.sync.syncNow();
       final syncEvent = await widget.database.syncEvent(saleId);
+      await widget.onSaleSaved?.call();
       setState(
         () => message = syncEvent?.syncedAt != null
             ? 'Venta guardada y sincronizada con D1.'
@@ -1437,6 +1470,7 @@ class SaleOptionsDialog extends StatefulWidget {
 }
 
 class _SaleOptionsDialogState extends State<SaleOptionsDialog> {
+  String source = 'LOCAL';
   String modality = 'LOCAL';
   final customer = TextEditingController(),
       address = TextEditingController(),
@@ -1456,6 +1490,21 @@ class _SaleOptionsDialogState extends State<SaleOptionsDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          DropdownButtonFormField<String>(
+            value: source,
+            decoration: const InputDecoration(labelText: 'Origen de la venta'),
+            items: const [
+              DropdownMenuItem(
+                value: 'LOCAL',
+                child: Text('Pedido en el local'),
+              ),
+              DropdownMenuItem(
+                value: 'WHATSAPP',
+                child: Text('Pedido por WhatsApp'),
+              ),
+            ],
+            onChanged: (v) => setState(() => source = v ?? 'LOCAL'),
+          ),
           DropdownButtonFormField<String>(
             value: modality,
             decoration: const InputDecoration(labelText: 'Modalidad'),
@@ -1496,6 +1545,7 @@ class _SaleOptionsDialogState extends State<SaleOptionsDialog> {
           final amount = int.tryParse(fee.text) ?? 0;
           if (modality == 'DOMICILIO' && address.text.trim().isEmpty) return;
           Navigator.pop(context, <String, Object?>{
+            'source': source,
             'modality': modality,
             'customer': customer.text.trim(),
             'address': address.text.trim(),
@@ -1604,8 +1654,136 @@ class Cash extends StatefulWidget {
   State<Cash> createState() => _CashState();
 }
 
+class CashExpenseDialog extends StatefulWidget {
+  const CashExpenseDialog({super.key});
+
+  @override
+  State<CashExpenseDialog> createState() => _CashExpenseDialogState();
+}
+
+class _CashExpenseDialogState extends State<CashExpenseDialog> {
+  final amount = TextEditingController();
+  final note = TextEditingController();
+  String paymentMethod = 'Efectivo';
+  String? error;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    note.dispose();
+    super.dispose();
+  }
+
+  void save() {
+    final value = int.tryParse(amount.text.trim());
+    final reason = note.text.trim();
+    if (value == null || value < 1 || reason.isEmpty) {
+      setState(() => error = 'Ingresa un valor y el motivo del gasto.');
+      return;
+    }
+    Navigator.pop(context, <String, Object?>{
+      'amount': value,
+      'note': reason,
+      'payment_method': paymentMethod,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Registrar gasto'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: amount,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Valor del gasto',
+              prefixText: '\$ ',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            decoration: const InputDecoration(
+              labelText: 'Motivo',
+              hintText: 'Ej. compra de hielo',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            value: paymentMethod,
+            decoration: const InputDecoration(
+              labelText: 'Se pagó con',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'Efectivo', child: Text('Efectivo')),
+              DropdownMenuItem(
+                value: 'Transferencia',
+                child: Text('Transferencia'),
+              ),
+            ],
+            onChanged: (value) =>
+                setState(() => paymentMethod = value ?? 'Efectivo'),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(error!, style: const TextStyle(color: Colors.red)),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(onPressed: save, child: const Text('Guardar gasto')),
+    ],
+  );
+}
+
 class _CashState extends State<Cash> {
   String? message;
+  late Future<Map<String, dynamic>> dashboardFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    dashboardFuture = widget.api.dashboard();
+  }
+
+  @override
+  void didUpdateWidget(covariant Cash oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Shell rebuilds its IndexedStack when navigating back to Caja or after a
+    // sale is saved. Re-fetch so the turn summary does not stay stale.
+    dashboardFuture = widget.api.dashboard();
+  }
+
+  Widget cashSummaryLine(String label, String value, {bool bold = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(child: Text(label)),
+            Text(
+              value,
+              style: TextStyle(
+                color: bold ? green : null,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      );
+
   Future<int?> amount(String title) async {
     final c = TextEditingController();
     return showDialog<int>(
@@ -1650,43 +1828,34 @@ class _CashState extends State<Cash> {
       'opening_cash': opening,
     });
     await widget.sync.syncNow();
-    if (mounted)
-      setState(() => message = 'Turno abierto con base de ' + cash(opening));
+    if (mounted) {
+      setState(() {
+        message = 'Turno abierto con base de ${cash(opening)}';
+        dashboardFuture = widget.api.dashboard();
+      });
+    }
   }
 
   Future<void> expense(LocalShift shift) async {
-    final value = await amount('Valor del gasto');
-    if (value == null || !mounted) return;
-    final note = TextEditingController();
-    final reason = await showDialog<String>(
+    final movement = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Motivo del gasto'),
-        content: TextField(
-          controller: note,
-          decoration: const InputDecoration(hintText: 'Ej. compra de hielo'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, note.text),
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+      builder: (_) => const CashExpenseDialog(),
     );
-    if (reason == null || reason.trim().isEmpty) return;
+    if (movement == null || !mounted) return;
     await widget.database.enqueue('cash_movement', {
       'shift_id': shift.shiftId,
       'movement_type': 'GASTO',
-      'amount': value,
-      'note': reason.trim(),
+      'amount': movement['amount'],
+      'note': movement['note'],
+      'payment_method': movement['payment_method'],
     });
     await widget.sync.syncNow();
-    if (mounted) setState(() => message = 'Gasto registrado.');
+    if (mounted) {
+      setState(() {
+        message = 'Gasto registrado.';
+        dashboardFuture = widget.api.dashboard();
+      });
+    }
   }
 
   Future<void> addBase(LocalShift shift) async {
@@ -1723,7 +1892,12 @@ class _CashState extends State<Cash> {
       'note': reason,
     });
     await widget.sync.syncNow();
-    if (mounted) setState(() => message = 'Aporte de base registrado.');
+    if (mounted) {
+      setState(() {
+        message = 'Aporte de base registrado.';
+        dashboardFuture = widget.api.dashboard();
+      });
+    }
   }
 
   Future<void> closeShift(LocalShift shift) async {
@@ -1740,11 +1914,12 @@ class _CashState extends State<Cash> {
     await widget.sync.syncNow();
     final result = await widget.database.latestCloseResult();
     if (mounted)
-      setState(
-        () => message = result == null
+      setState(() {
+        message = result == null
             ? 'Cierre guardado. Se calculará cuando el teléfono se conecte.'
-            : 'Cierre sincronizado · efectivo esperado ${cash(result['expected_cash'])} (${cash(result['difference_cash'])}) · transferencias esperadas ${cash(result['expected_transfer'])} (${cash(result['difference_transfer'])}).',
-      );
+            : 'Cierre sincronizado · diferencia efectivo (contado − esperado): ${cash(result['difference_cash'])} · transferencia: ${cash(result['difference_transfer'])}.';
+        dashboardFuture = widget.api.dashboard();
+      });
   }
 
   @override
@@ -1797,13 +1972,153 @@ class _CashState extends State<Cash> {
                       FilledButton.icon(
                         onPressed: () => closeShift(shift),
                         icon: const Icon(Icons.lock),
-                        label: const Text('Cerrar turno · conteo ciego'),
+                        label: const Text('Cerrar turno · hacer cuadre'),
                       ),
                     ],
                   ],
                 ),
               ),
             ),
+            if (shift != null)
+              FutureBuilder<Map<String, dynamic>>(
+                future: dashboardFuture,
+                builder: (context, dashboard) {
+                  final summary =
+                      dashboard.data?['cash_summary'] as Map<String, dynamic>?;
+                  if (summary == null) {
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.sync, color: orange),
+                        title: const Text('Resumen de caja del turno'),
+                        subtitle: Text(
+                          dashboard.hasError
+                              ? 'No se pudo consultar el Worker. Al sincronizar se actualizarán estos saldos.'
+                              : dashboard.connectionState !=
+                                    ConnectionState.done
+                              ? 'Cargando ventas y gastos del turno…'
+                              : 'El turno aún no se sincroniza con D1. Conéctate para ver sus movimientos.',
+                        ),
+                      ),
+                    );
+                  }
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Resumen de caja del turno',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 8),
+                          GridView.count(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            crossAxisCount: 2,
+                            childAspectRatio: 1.65,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                            children: [
+                              Metric(
+                                title: 'Efectivo esperado',
+                                value: cash(summary['efectivo_esperado']),
+                                icon: Icons.payments_outlined,
+                                color: green,
+                              ),
+                              Metric(
+                                title: 'Transferencia neta',
+                                value: cash(summary['transferencia_neta']),
+                                icon: Icons.account_balance,
+                                color: green,
+                              ),
+                              Metric(
+                                title: 'Ventas del turno',
+                                value: cash(
+                                  (summary['ventas_efectivo'] as num? ?? 0) +
+                                      (summary['ventas_transferencia']
+                                              as num? ??
+                                          0),
+                                ),
+                                icon: Icons.point_of_sale,
+                                color: Colors.blue,
+                              ),
+                              Metric(
+                                title: 'Gastos del turno',
+                                value: cash(
+                                  (summary['gastos_efectivo'] as num? ?? 0) +
+                                      (summary['gastos_transferencia']
+                                              as num? ??
+                                          0),
+                                ),
+                                icon: Icons.outbox_outlined,
+                                color: orange,
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 20),
+                          cashSummaryLine(
+                            'Base inicial · sencillo, no es ganancia',
+                            cash(summary['base_inicial']),
+                          ),
+                          cashSummaryLine(
+                            'Ventas en efectivo',
+                            '+ ${cash(summary['ventas_efectivo'])}',
+                          ),
+                          cashSummaryLine(
+                            'Gastos pagados en efectivo',
+                            '− ${cash(summary['gastos_efectivo'])}',
+                          ),
+                          if ((summary['aportes_base'] as num? ?? 0) > 0)
+                            cashSummaryLine(
+                              'Aportes adicionales a la base',
+                              '+ ${cash(summary['aportes_base'])}',
+                            ),
+                          const Divider(height: 18),
+                          cashSummaryLine(
+                            'Efectivo esperado en caja',
+                            cash(summary['efectivo_esperado']),
+                            bold: true,
+                          ),
+                          const SizedBox(height: 8),
+                          cashSummaryLine(
+                            'Ventas por transferencia',
+                            '+ ${cash(summary['ventas_transferencia'])}',
+                          ),
+                          cashSummaryLine(
+                            'Gastos pagados por transferencia',
+                            '− ${cash(summary['gastos_transferencia'])}',
+                          ),
+                          const Divider(height: 18),
+                          cashSummaryLine(
+                            'Saldo neto por transferencia',
+                            cash(summary['transferencia_neta']),
+                            bold: true,
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Al cerrar, cuenta el efectivo físico. El cuadre es: efectivo contado − efectivo esperado. Positivo significa sobrante; negativo, faltante.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              )
+            else
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Text(
+                    'La base inicial es sencillo para dar vueltas, no es ganancia. El efectivo esperado se calcula con base inicial + ventas en efectivo + aportes − gastos en efectivo. Las transferencias se calculan por separado: ventas por transferencia − gastos por transferencia. Al cerrar, el cuadre es efectivo contado − efectivo esperado.',
+                  ),
+                ),
+              ),
             StreamBuilder<int>(
               stream: widget.database.watchPendingCount(),
               builder: (context, p) => Card(
@@ -1813,7 +2128,7 @@ class _CashState extends State<Cash> {
                     (p.data ?? 0).toString() + ' pendientes de sincronizar',
                   ),
                   subtitle: const Text(
-                    'El saldo esperado no se muestra antes de hacer el conteo.',
+                    'Los movimientos pendientes se aplican al saldo cuando se sincronizan.',
                   ),
                 ),
               ),
@@ -1937,85 +2252,56 @@ class Inventory extends StatefulWidget {
 
 class _InventoryState extends State<Inventory> {
   Future<void> movement(CachedIngredient ingredient, String type) async {
-    final q = TextEditingController();
-    final cost = TextEditingController();
-    final reason = TextEditingController();
+    final shift = type == 'inventory_purchase'
+        ? await widget.database.getOpenShift()
+        : null;
+    if (!mounted) return;
     final values = await showDialog<List<String>>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(
-          type == 'inventory_purchase'
-              ? 'Registrar compra'
-              : type == 'inventory_loss'
-              ? 'Registrar merma'
-              : 'Ajustar conteo físico',
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              ingredient.name +
-                  ' · actual ' +
-                  ingredient.quantity.toString() +
-                  ' ' +
-                  ingredient.unit,
-            ),
-            TextField(
-              controller: q,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: InputDecoration(
-                labelText: type == 'inventory_adjustment'
-                    ? 'Diferencia (+/-)'
-                    : 'Cantidad',
-              ),
-            ),
-            if (type == 'inventory_purchase')
-              TextField(
-                controller: cost,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Costo total de compra',
-                ),
-              ),
-            TextField(
-              controller: reason,
-              decoration: const InputDecoration(
-                labelText: 'Motivo obligatorio',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Volver'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, [q.text, cost.text, reason.text]),
-            child: const Text('Guardar'),
-          ),
-        ],
+      builder: (_) => InventoryMovementDialog(
+        ingredient: ingredient,
+        type: type,
+        hasOpenShift: shift != null,
       ),
     );
+    if (!mounted) return;
     if (values == null) return;
     final quantity = double.tryParse(values[0]);
     final note = values[2].trim();
-    if (quantity == null || quantity == 0 || note.isEmpty) return;
+    final totalCost = double.tryParse(values[1]) ?? 0;
+    if (quantity == null ||
+        quantity == 0 ||
+        note.isEmpty ||
+        (type == 'inventory_purchase' &&
+            (totalCost <= 0 || totalCost % 1 != 0))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Revisa cantidad, costo y motivo.')),
+      );
+      return;
+    }
+    final payMode = values.length > 3 ? values[3] : 'SIN_CAJA';
+    final registerCash = type == 'inventory_purchase' && payMode != 'SIN_CAJA';
     await widget.database.recordInventoryMovement(type, {
       'ingredient_id': ingredient.ingredientId,
       'quantity': quantity,
-      'total_cost': double.tryParse(values[1]) ?? 0,
+      'total_cost': totalCost,
       'reason': note,
       'loss_type': 'MERMA',
+      'register_cash': registerCash,
+      'payment_method': payMode == 'EFECTIVO' ? 'Efectivo' : 'Transferencia',
+      'shift_id': registerCash ? shift!.shiftId : null,
     });
     await widget.sync.syncNow();
-    if (mounted)
+    if (mounted) {
+      final status = type == 'inventory_purchase'
+          ? registerCash
+                ? 'Compra ingresada; el pago de ${cash(totalCost)} quedó como gasto en caja (${payMode == 'EFECTIVO' ? 'efectivo' : 'transferencia'}).'
+                : 'Compra ingresada al inventario sin afectar la caja.'
+          : 'Movimiento guardado.';
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Movimiento guardado.')));
+      ).showSnackBar(SnackBar(content: Text(status)));
+    }
   }
 
   @override
@@ -2077,6 +2363,134 @@ class _InventoryState extends State<Inventory> {
         );
       },
     ),
+  );
+}
+
+class InventoryMovementDialog extends StatefulWidget {
+  const InventoryMovementDialog({
+    super.key,
+    required this.ingredient,
+    required this.type,
+    required this.hasOpenShift,
+  });
+
+  final CachedIngredient ingredient;
+  final String type;
+  final bool hasOpenShift;
+
+  @override
+  State<InventoryMovementDialog> createState() =>
+      _InventoryMovementDialogState();
+}
+
+class _InventoryMovementDialogState extends State<InventoryMovementDialog> {
+  final quantity = TextEditingController();
+  final cost = TextEditingController();
+  final reason = TextEditingController();
+  late String purchasePayment = widget.hasOpenShift ? 'EFECTIVO' : 'SIN_CAJA';
+
+  @override
+  void dispose() {
+    quantity.dispose();
+    cost.dispose();
+    reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(
+      widget.type == 'inventory_purchase'
+          ? 'Registrar compra'
+          : widget.type == 'inventory_loss'
+          ? 'Registrar merma'
+          : 'Ajustar conteo físico',
+    ),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${widget.ingredient.name} · actual '
+            '${widget.ingredient.quantity} ${widget.ingredient.unit}',
+          ),
+          TextField(
+            controller: quantity,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: true,
+            ),
+            decoration: InputDecoration(
+              labelText: widget.type == 'inventory_adjustment'
+                  ? 'Diferencia (+/-)'
+                  : 'Cantidad',
+            ),
+          ),
+          if (widget.type == 'inventory_purchase')
+            TextField(
+              controller: cost,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Costo total de compra',
+              ),
+            ),
+          if (widget.type == 'inventory_purchase') ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              value: purchasePayment,
+              decoration: const InputDecoration(
+                labelText: '¿Cómo se pagó esta compra?',
+              ),
+              items: [
+                if (widget.hasOpenShift) ...[
+                  const DropdownMenuItem(
+                    value: 'EFECTIVO',
+                    child: Text('Efectivo de este turno'),
+                  ),
+                  const DropdownMenuItem(
+                    value: 'TRANSFERENCIA',
+                    child: Text('Transferencia de este turno'),
+                  ),
+                ],
+                const DropdownMenuItem(
+                  value: 'SIN_CAJA',
+                  child: Text('Pagada antes · no afecta esta caja'),
+                ),
+              ],
+              onChanged: (value) =>
+                  setState(() => purchasePayment = value ?? 'SIN_CAJA'),
+            ),
+            if (!widget.hasOpenShift)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'No hay turno abierto. Puedes registrar la entrada al inventario sin afectar caja.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ),
+          ],
+          TextField(
+            controller: reason,
+            decoration: const InputDecoration(labelText: 'Motivo obligatorio'),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Volver'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, [
+          quantity.text,
+          cost.text,
+          reason.text,
+          purchasePayment,
+        ]),
+        child: const Text('Guardar'),
+      ),
+    ],
   );
 }
 
@@ -2802,6 +3216,162 @@ Future<void> userDialog(BuildContext context, ApiClient api) async {
   pin.dispose();
 }
 
+class ManualSale extends StatefulWidget {
+  const ManualSale({super.key, required this.database, required this.sync});
+  final PosDatabase database;
+  final SyncCoordinator sync;
+
+  @override
+  State<ManualSale> createState() => _ManualSaleState();
+}
+
+class _ManualSaleState extends State<ManualSale> {
+  final amountController = TextEditingController();
+  String source = 'LOCAL';
+  String payment = 'Efectivo';
+  bool delivery = false;
+  bool busy = false;
+  String? message;
+
+  @override
+  void dispose() {
+    amountController.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    final amount = int.tryParse(amountController.text.trim());
+    if (amount == null || amount < 1) {
+      setState(() => message = 'Escribe un monto válido mayor que cero.');
+      return;
+    }
+    final shift = await widget.database.getOpenShift();
+    if (!mounted) return;
+    if (shift == null) {
+      setState(() => message = 'Abre caja antes de registrar una venta.');
+      return;
+    }
+    final cashAmount = payment == 'Efectivo' ? amount : 0;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      final id = await widget.database.recordManualSale(
+        shiftId: shift.shiftId,
+        amount: amount,
+        cash: cashAmount,
+        transfer: amount - cashAmount,
+        source: source,
+        modality: delivery ? 'DOMICILIO' : 'LOCAL',
+      );
+      try {
+        await widget.sync.syncNow();
+        final event = await widget.database.syncEvent(id);
+        if (!mounted) return;
+        setState(
+          () => message = event?.syncedAt != null
+              ? 'Venta registrada y sincronizada.'
+              : 'Venta guardada en el teléfono; queda pendiente de sincronizar.',
+        );
+      } catch (_) {
+        if (mounted) {
+          setState(
+            () => message =
+                'Venta guardada en el teléfono; queda pendiente de sincronizar.',
+          );
+        }
+      }
+      amountController.clear();
+    } catch (error) {
+      if (mounted) setState(() => message = error.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Registrar venta')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        TextField(
+          controller: amountController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Monto de la venta',
+            prefixText: '\$ ',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          value: source,
+          decoration: const InputDecoration(
+            labelText: 'Origen de la venta',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 'LOCAL', child: Text('Pedido en el local')),
+            DropdownMenuItem(
+              value: 'WHATSAPP',
+              child: Text('Pedido por WhatsApp'),
+            ),
+          ],
+          onChanged: busy
+              ? null
+              : (value) => setState(() => source = value ?? 'LOCAL'),
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Fue domicilio'),
+          value: delivery,
+          onChanged: busy ? null : (value) => setState(() => delivery = value),
+        ),
+        DropdownButtonFormField<String>(
+          value: payment,
+          decoration: const InputDecoration(
+            labelText: 'Forma de pago',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 'Efectivo', child: Text('Efectivo')),
+            DropdownMenuItem(
+              value: 'Transferencia',
+              child: Text('Transferencia'),
+            ),
+          ],
+          onChanged: busy
+              ? null
+              : (value) => setState(() => payment = value ?? 'Efectivo'),
+        ),
+        const SizedBox(height: 14),
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(12),
+            child: Text(
+              'Registro simple de venta confirmada. No incluye productos ni descuenta recetas del inventario.',
+            ),
+          ),
+        ),
+        if (message != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(message!),
+          ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: busy ? null : save,
+          icon: const Icon(Icons.check_circle_outline),
+          label: Text(busy ? 'Guardando…' : 'Guardar venta'),
+        ),
+      ],
+    ),
+  );
+}
+
 class Reports extends StatefulWidget {
   const Reports({
     super.key,
@@ -2841,7 +3411,7 @@ class _ReportsState extends State<Reports> {
       title: const Text('Ventas'),
       actions: [
         IconButton(
-          tooltip: 'Venta rápida',
+          tooltip: 'Registrar venta',
           onPressed: () async {
             await Navigator.push<void>(
               context,
@@ -2850,12 +3420,15 @@ class _ReportsState extends State<Reports> {
                   database: widget.database,
                   sync: widget.sync,
                   api: widget.api,
+                  onSaleSaved: () async {
+                    if (mounted) setState(() {});
+                  },
                 ),
               ),
             );
             if (mounted) setState(() {});
           },
-          icon: const Icon(Icons.add_shopping_cart),
+          icon: const Icon(Icons.add_circle_outline),
         ),
         IconButton(
           onPressed: chooseRange,
@@ -2873,9 +3446,9 @@ class _ReportsState extends State<Reports> {
         final data = s.data ?? const {};
         final summary = data['summary'] as Map<String, dynamic>? ?? const {};
         final products = data['products'] as List<dynamic>? ?? const [];
-        final deliveredProducts =
-            data['delivered_products'] as List<dynamic>? ?? const [];
         final hours = data['peak_hours'] as List<dynamic>? ?? const [];
+        final salesByOrigin =
+            data['sales_by_origin'] as List<dynamic>? ?? const [];
         final closures = data['closures'] as Map<String, dynamic>? ?? const {};
         return ListView(
           padding: const EdgeInsets.all(14),
@@ -2889,10 +3462,8 @@ class _ReportsState extends State<Reports> {
             Card(
               child: ListTile(
                 leading: const Icon(Icons.receipt_long, color: green),
-                title: const Text('Ventas entregadas'),
-                subtitle: const Text(
-                  'Historial permanente · WhatsApp y local',
-                ),
+                title: const Text('Historial de ventas'),
+                subtitle: const Text('Ventas confirmadas · WhatsApp y local'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push<void>(
                   context,
@@ -2953,31 +3524,32 @@ class _ReportsState extends State<Reports> {
                 trailing: Text(cash(summary['ticket_promedio'])),
               ),
             ),
-            const SizedBox(height: 10),
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: Text(
+                  'Las ventas manuales registran monto, origen, pago y domicilio; no incluyen productos ni costo de recetas.',
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             Text(
-              'Productos en pedidos entregados',
+              'Ventas por origen',
               style: Theme.of(
                 context,
               ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
             ),
-            if (deliveredProducts.isEmpty)
-              const EmptyCard(
-                'No hay productos de pedidos entregados en este período.',
-              )
+            if (salesByOrigin.isEmpty)
+              const EmptyCard('No hay ventas registradas en este período.')
             else
-              ...deliveredProducts.map((value) {
+              ...salesByOrigin.map((value) {
                 final row = value as Map<String, dynamic>;
+                final source = row['source']?.toString() ?? 'LOCAL';
                 return Card(
                   child: ListTile(
-                    leading: const Icon(
-                      Icons.delivery_dining,
-                      color: green,
-                    ),
-                    title: Text(row['producto']?.toString() ?? 'Producto'),
-                    subtitle: Text(
-                      '${row['unidades'] ?? 0} unidades · ${row['pedidos'] ?? 0} pedidos entregados',
-                    ),
-                    trailing: Text(cash(row['ventas'])),
+                    title: Text(source == 'WHATSAPP' ? 'WhatsApp' : 'Local'),
+                    subtitle: Text('${row['tickets'] ?? 0} ventas'),
+                    trailing: Text(cash(row['total'])),
                   ),
                 );
               }),
@@ -3050,7 +3622,7 @@ class _DeliveredSalesState extends State<DeliveredSales> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Ventas entregadas'),
+      title: const Text('Historial de ventas'),
       actions: [
         IconButton(
           onPressed: reload,
@@ -3068,14 +3640,17 @@ class _DeliveredSalesState extends State<DeliveredSales> {
         if (snapshot.hasError) return EmptyCard(snapshot.error.toString());
         final rows = snapshot.data ?? const <Map<String, dynamic>>[];
         if (rows.isEmpty) {
-          return const EmptyCard('Todavía no hay ventas entregadas guardadas.');
+          return const EmptyCard(
+            'Todavía no hay ventas confirmadas guardadas.',
+          );
         }
         return RefreshIndicator(
           onRefresh: () async => reload(),
           child: ListView.builder(
             padding: const EdgeInsets.all(12),
             itemCount: rows.length,
-            itemBuilder: (context, index) => DeliveredSaleCard(sale: rows[index]),
+            itemBuilder: (context, index) =>
+                DeliveredSaleCard(sale: rows[index]),
           ),
         );
       },
@@ -3092,17 +3667,25 @@ class DeliveredSaleCard extends StatelessWidget {
     final isQuickSale = sale['type'] == 'VENTA';
     final isWhatsApp = sale['source'] == 'WHATSAPP';
     final sourceLabel = isQuickSale
-        ? 'Venta local'
+        ? isWhatsApp
+              ? 'WhatsApp'
+              : 'Venta local'
         : isWhatsApp
         ? 'WhatsApp'
         : 'Pedido local';
-    final modality = switch (sale['modality']?.toString()) {
-      'DOMICILIO' => 'Domicilio',
-      'LLEVAR' => 'Para llevar',
-      _ => 'Recoger en el local',
-    };
-    final reference = sale['order_id']?.toString() ??
-        sale['reference']?.toString().substring(0, 8) ?? '';
+    final modality = isQuickSale
+        ? sale['modality']?.toString() == 'DOMICILIO'
+              ? 'Domicilio'
+              : 'Sin domicilio'
+        : switch (sale['modality']?.toString()) {
+            'DOMICILIO' => 'Domicilio',
+            'LLEVAR' => 'Para llevar',
+            _ => 'Local',
+          };
+    final reference =
+        sale['order_id']?.toString() ??
+        sale['reference']?.toString().substring(0, 8) ??
+        '';
     final items = sale['products'] as List<dynamic>? ?? const [];
     final address = sale['address']?.toString() ?? '';
     final phone = sale['phone']?.toString() ?? '';
@@ -3120,6 +3703,8 @@ class DeliveredSaleCard extends StatelessWidget {
                   child: Text(
                     sale['customer_name']?.toString().isNotEmpty == true
                         ? sale['customer_name'].toString()
+                        : isWhatsApp
+                        ? 'Cliente WhatsApp'
                         : 'Cliente local',
                     style: const TextStyle(
                       fontSize: 16,
@@ -3174,7 +3759,12 @@ class DeliveredSaleCard extends StatelessWidget {
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ),
-                        Text(cash((num.tryParse(unitPrice.toString()) ?? 0) * quantity)),
+                        Text(
+                          cash(
+                            (num.tryParse(unitPrice.toString()) ?? 0) *
+                                quantity,
+                          ),
+                        ),
                       ],
                     ),
                     if (modifiers is List && modifiers.isNotEmpty)

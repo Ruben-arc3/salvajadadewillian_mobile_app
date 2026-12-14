@@ -310,6 +310,65 @@ class PosDatabase extends _$PosDatabase {
     );
   }
 
+  Future<String> recordManualSale({
+    required String shiftId,
+    required int amount,
+    required int cash,
+    required int transfer,
+    required String source,
+    required String modality,
+  }) async {
+    final uuid = const Uuid().v4();
+    if (amount < 1 || cash < 0 || transfer < 0 || cash + transfer != amount) {
+      throw StateError('Revisa el monto y la forma de pago.');
+    }
+    if (!['LOCAL', 'WHATSAPP'].contains(source) ||
+        !['LOCAL', 'DOMICILIO'].contains(modality)) {
+      throw StateError('Selecciona el origen y si fue domicilio.');
+    }
+    await transaction(() async {
+      final shift =
+          await (select(localShifts)..where(
+                (row) =>
+                    row.shiftId.equals(shiftId) & row.state.equals('ABIERTO'),
+              ))
+              .getSingleOrNull();
+      if (shift == null) throw StateError('Abre caja antes de registrar ventas.');
+      await into(cachedSales).insertOnConflictUpdate(
+        CachedSalesCompanion.insert(
+          sourceId: uuid,
+          customerName: 'Venta manual',
+          productsJson: '[]',
+          total: amount,
+          paymentMethod: cash > 0 && transfer > 0
+              ? 'Mixto'
+              : cash > 0
+              ? 'Efectivo'
+              : 'Transferencia',
+          modality: Value(modality),
+          address: const Value(''),
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      await into(syncOutbox).insert(
+        SyncOutboxCompanion.insert(
+          clientUuid: uuid,
+          eventType: 'manual_sale',
+          payloadJson: jsonEncode({
+            'shift_id': shiftId,
+            'amount': amount,
+            'cash': cash,
+            'transfer': transfer,
+            'source': source,
+            'modality': modality,
+          }),
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+    });
+    return uuid;
+  }
+
   Future<String> recordSale({
     required String shiftId,
     required List<Map<String, Object?>> items,
@@ -317,6 +376,7 @@ class PosDatabase extends _$PosDatabase {
     required int transfer,
     required int deliveryFee,
     required String modality,
+    required String source,
     required String customer,
     required String address,
     required String note,
@@ -420,6 +480,7 @@ class PosDatabase extends _$PosDatabase {
         'transfer': transfer,
         'delivery_fee': deliveryFee,
         'modality': modality,
+        'source': source,
         'customer': customer,
         'address': address,
         'note': note,
@@ -463,6 +524,16 @@ class PosDatabase extends _$PosDatabase {
     await transaction(() async {
       final ingredientId = payload['ingredient_id'].toString();
       final quantity = (payload['quantity'] as num).toDouble();
+      if (type == 'inventory_purchase' && payload['register_cash'] == true) {
+        final shiftId = payload['shift_id']?.toString() ?? '';
+        final method = payload['payment_method']?.toString() ?? '';
+        final shift = await (select(localShifts)..where(
+          (row) => row.shiftId.equals(shiftId) & row.state.equals('ABIERTO'),
+        )).getSingleOrNull();
+        if (shift == null || !['Efectivo', 'Transferencia'].contains(method)) {
+          throw StateError('Abre una caja y selecciona el medio de pago.');
+        }
+      }
       final current =
           await (select(cachedIngredients)
                 ..where((row) => row.ingredientId.equals(ingredientId)))
