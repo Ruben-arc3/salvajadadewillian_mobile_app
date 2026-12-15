@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -6,6 +7,248 @@ import 'data/pos_database.dart';
 
 const green = Color(0xFF155F4B);
 const orange = Color(0xFFE78A24);
+
+void showActionMessage(
+  BuildContext context,
+  String message, {
+  bool error = false,
+}) {
+  if (!context.mounted) return;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return;
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => Positioned(
+      top: 12,
+      right: 12,
+      child: SafeArea(
+        child: Align(
+          alignment: Alignment.topRight,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Material(
+              color: error ? const Color(0xFFB42318) : green,
+              elevation: 8,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      error ? Icons.error_outline : Icons.check_circle_outline,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => entry.remove(),
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  overlay.insert(entry);
+  Future<void>.delayed(const Duration(seconds: 4), () {
+    if (entry.mounted) entry.remove();
+  });
+}
+
+Future<String?> textInputDialog(
+  BuildContext context, {
+  required String title,
+  String? label,
+  String? hint,
+  TextInputType keyboardType = TextInputType.text,
+  String actionLabel = 'Guardar',
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => TextInputDialog(
+    title: title,
+    label: label,
+    hint: hint,
+    keyboardType: keyboardType,
+    actionLabel: actionLabel,
+  ),
+);
+
+class TextInputDialog extends StatefulWidget {
+  const TextInputDialog({
+    super.key,
+    required this.title,
+    this.label,
+    this.hint,
+    this.keyboardType = TextInputType.text,
+    this.actionLabel = 'Guardar',
+  });
+
+  final String title;
+  final String? label;
+  final String? hint;
+  final TextInputType keyboardType;
+  final String actionLabel;
+
+  @override
+  State<TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<TextInputDialog> {
+  final controller = TextEditingController();
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: controller,
+      keyboardType: widget.keyboardType,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: widget.hint,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, controller.text.trim()),
+        child: Text(widget.actionLabel),
+      ),
+    ],
+  );
+}
+
+class EntryField {
+  const EntryField(
+    this.key,
+    this.label, {
+    this.initialValue = '',
+    this.keyboardType = TextInputType.text,
+    this.obscureText = false,
+  });
+
+  final String key;
+  final String label;
+  final String initialValue;
+  final TextInputType keyboardType;
+  final bool obscureText;
+}
+
+class EntryDialog extends StatefulWidget {
+  const EntryDialog({
+    super.key,
+    required this.title,
+    required this.fields,
+    required this.actionLabel,
+    this.choiceKey,
+    this.choiceLabel,
+    this.choices = const [],
+    this.initialChoice,
+  });
+
+  final String title;
+  final List<EntryField> fields;
+  final String actionLabel;
+  final String? choiceKey;
+  final String? choiceLabel;
+  final List<String> choices;
+  final String? initialChoice;
+
+  @override
+  State<EntryDialog> createState() => _EntryDialogState();
+}
+
+class _EntryDialogState extends State<EntryDialog> {
+  late final Map<String, TextEditingController> controllers = {
+    for (final field in widget.fields)
+      field.key: TextEditingController(text: field.initialValue),
+  };
+  late String? choice = widget.initialChoice;
+
+  @override
+  void dispose() {
+    for (final controller in controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void save() {
+    final values = <String, Object?>{
+      for (final field in widget.fields)
+        field.key: controllers[field.key]!.text.trim(),
+      if (widget.choiceKey != null) widget.choiceKey!: choice,
+    };
+    Navigator.pop(context, values);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final field in widget.fields) ...[
+            TextField(
+              controller: controllers[field.key],
+              keyboardType: field.keyboardType,
+              obscureText: field.obscureText,
+              decoration: InputDecoration(
+                labelText: field.label,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (widget.choiceKey != null)
+            DropdownButtonFormField<String>(
+              value: choice,
+              decoration: InputDecoration(
+                labelText: widget.choiceLabel,
+                border: const OutlineInputBorder(),
+              ),
+              items: widget.choices
+                  .map(
+                    (item) => DropdownMenuItem(value: item, child: Text(item)),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => choice = value),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(onPressed: save, child: Text(widget.actionLabel)),
+    ],
+  );
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -251,6 +494,11 @@ class _ShellState extends State<Shell> {
     var section = 'sincronización de operaciones';
     try {
       await sync.syncNow();
+      section = 'caja compartida';
+      final dashboard = await widget.api.dashboard();
+      await widget.database.cacheSharedShift(
+        dashboard['open_shift'] as Map<String, dynamic>?,
+      );
       section = 'catálogo';
       await widget.database.cacheCatalog(await widget.api.catalog());
       section = 'inventario';
@@ -280,12 +528,19 @@ class _ShellState extends State<Shell> {
         database: widget.database,
         api: widget.api,
         sync: sync,
+        role: role,
         online: online,
         refreshError: refreshError,
         onRefresh: refresh,
       ),
-      Reports(api: widget.api, database: widget.database, sync: sync),
-      Cash(database: widget.database, api: widget.api, sync: sync),
+      Reports(api: widget.api, database: widget.database, sync: sync, role: role),
+      Cash(
+        database: widget.database,
+        api: widget.api,
+        sync: sync,
+        role: role,
+        isActive: index == 2,
+      ),
       More(
         database: widget.database,
         api: widget.api,
@@ -296,7 +551,10 @@ class _ShellState extends State<Shell> {
       ),
     ];
     return Scaffold(
-      body: IndexedStack(index: index, children: pages),
+      // Render only the selected tab. Keeping four nested Scaffolds mounted in
+      // an IndexedStack was leaving the selected page blank on some emulator
+      // builds after offstage pages completed asynchronous updates.
+      body: pages[index],
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (i) => setState(() => index = i),
@@ -329,6 +587,7 @@ class Home extends StatelessWidget {
     required this.database,
     required this.api,
     required this.sync,
+    required this.role,
     required this.online,
     required this.refreshError,
     required this.onRefresh,
@@ -336,6 +595,7 @@ class Home extends StatelessWidget {
   final PosDatabase database;
   final ApiClient api;
   final SyncCoordinator sync;
+  final String role;
   final bool online;
   final String? refreshError;
   final Future<void> Function() onRefresh;
@@ -377,7 +637,7 @@ class Home extends StatelessWidget {
               ),
             ),
           Text(
-            'Resumen de hoy',
+            role == 'ADMIN' ? 'Resumen de hoy' : 'Resumen de tu turno',
             style: Theme.of(
               context,
             ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
@@ -407,6 +667,12 @@ class Home extends StatelessWidget {
             builder: (context, s) {
               final income =
                   s.data?['income'] as Map<String, dynamic>? ?? const {};
+              final shift = s.data?['cash_summary'] as Map<String, dynamic>?;
+              final isAdmin = role == 'ADMIN';
+              final shiftCashSales =
+                  num.tryParse((shift?['ventas_efectivo'] ?? 0).toString()) ?? 0;
+              final shiftTransferSales =
+                  num.tryParse((shift?['ventas_transferencia'] ?? 0).toString()) ?? 0;
               final alerts =
                   s.data?['alerts'] as List<dynamic>? ?? const <dynamic>[];
               final salesByOrigin =
@@ -422,32 +688,32 @@ class Home extends StatelessWidget {
                     mainAxisSpacing: 9,
                     children: [
                       Metric(
-                        title: 'Ingresos de hoy',
-                        value: cash(income['total']),
+                        title: isAdmin ? 'Ingresos de hoy' : 'Ventas del turno',
+                        value: cash(isAdmin ? income['total'] : shiftCashSales + shiftTransferSales),
                         icon: Icons.payments,
                         color: green,
                       ),
                       Metric(
-                        title: 'Ventas',
-                        value: (income['tickets'] ?? 0).toString(),
+                        title: isAdmin ? 'Ventas' : 'Efectivo',
+                        value: isAdmin ? (income['tickets'] ?? 0).toString() : cash(shift?['ventas_efectivo']),
                         icon: Icons.receipt_long,
                         color: Colors.blue,
                       ),
                       Metric(
-                        title: 'Efectivo',
-                        value: cash(income['efectivo']),
+                        title: isAdmin ? 'Efectivo' : 'Transferencias',
+                        value: cash(isAdmin ? income['efectivo'] : shift?['ventas_transferencia']),
                         icon: Icons.payments_outlined,
                         color: green,
                       ),
                       Metric(
-                        title: 'Transferencia',
-                        value: cash(income['transferencia']),
+                        title: isAdmin ? 'Transferencia' : 'Efectivo esperado',
+                        value: cash(isAdmin ? income['transferencia'] : shift?['efectivo_esperado']),
                         icon: Icons.account_balance,
                         color: green,
                       ),
                     ],
                   ),
-                  if (salesByOrigin.isNotEmpty)
+                  if (isAdmin && salesByOrigin.isNotEmpty)
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -591,10 +857,7 @@ class Home extends StatelessWidget {
       await api.sync(database);
       await onRefresh();
     } catch (e) {
-      if (context.mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      showActionMessage(context, e.toString(), error: true);
     }
   }
 }
@@ -667,12 +930,11 @@ class Orders extends StatelessWidget {
     final shift = await database.getOpenShift();
     if (!context.mounted) return;
     if (shift == null) {
-      if (context.mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Abre el turno antes de entregar pedidos.'),
-          ),
-        );
+      showActionMessage(
+        context,
+        'Abre el turno antes de entregar pedidos.',
+        error: true,
+      );
       return;
     }
     if (order.source == 'LOCAL') {
@@ -691,14 +953,12 @@ class Orders extends StatelessWidget {
       await onRefresh();
       final event = await database.syncEvent(eventId);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              event?.syncedAt != null
-                  ? 'Pedido local entregado y registrado en Ventas.'
-                  : 'Entrega guardada; falta sincronizar: ${event?.lastError ?? 'sin conexión'}',
-            ),
-          ),
+        showActionMessage(
+          context,
+          event?.syncedAt != null
+              ? 'Pedido local entregado y registrado en Ventas.'
+              : 'Entrega guardada; falta sincronizar: ${event?.lastError ?? 'sin conexión'}',
+          error: event?.syncedAt == null,
         );
       }
       return;
@@ -721,18 +981,18 @@ class Orders extends StatelessWidget {
         syncResult['message_error']?.toString() ??
         'revisa el token o la ventana de 24 horas.';
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            syncEvent?.syncedAt != null && syncResult['message_sent'] == true
-                ? 'Pedido entregado y mensaje enviado por WhatsApp.'
-                : syncEvent?.syncedAt != null
-                ? 'Pedido entregado, pero WhatsApp no pudo enviar el mensaje: $messageError'
-                : syncEvent?.lastError != null
-                ? 'Entrega guardada; falta sincronizar: ${syncEvent!.lastError}'
-                : 'Entrega guardada. El mensaje se enviará al sincronizar con internet.',
-          ),
-        ),
+      final sent =
+          syncEvent?.syncedAt != null && syncResult['message_sent'] == true;
+      showActionMessage(
+        context,
+        sent
+            ? 'Pedido entregado y mensaje enviado por WhatsApp.'
+            : syncEvent?.syncedAt != null
+            ? 'Pedido entregado, pero WhatsApp no pudo enviar el mensaje: $messageError'
+            : syncEvent?.lastError != null
+            ? 'Entrega guardada; falta sincronizar: ${syncEvent!.lastError}'
+            : 'Entrega guardada. El mensaje se enviará al sincronizar con internet.',
+        error: syncEvent?.syncedAt != null && !sent,
       );
     }
   }
@@ -826,42 +1086,24 @@ class Orders extends StatelessWidget {
     final shift = await database.getOpenShift();
     if (!context.mounted) return;
     if (status == 'TERMINADO' && shift == null) {
-      if (context.mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Abre el turno antes de terminar pedidos.'),
-          ),
-        );
+      showActionMessage(
+        context,
+        'Abre el turno antes de terminar pedidos.',
+        error: true,
+      );
       return;
     }
     String reason = '';
     if (status == 'CANCELADO') {
-      final controller = TextEditingController();
       reason =
-          await showDialog<String>(
-            context: context,
-            builder: (c) => AlertDialog(
-              title: const Text('Motivo de cancelación'),
-              content: TextField(
-                controller: controller,
-                decoration: const InputDecoration(
-                  hintText: 'Escribe por qué se cancela',
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(c),
-                  child: const Text('Volver'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(c, controller.text.trim()),
-                  child: const Text('Confirmar'),
-                ),
-              ],
-            ),
+          await textInputDialog(
+            context,
+            title: 'Motivo de cancelación',
+            hint: 'Escribe por qué se cancela',
+            actionLabel: 'Confirmar',
           ) ??
           '';
-      controller.dispose();
+      if (!context.mounted) return;
       if (reason.isEmpty) return;
     }
     await database.recordOrderStatus(
@@ -870,15 +1112,14 @@ class Orders extends StatelessWidget {
       reason: reason,
       shiftId: shift?.shiftId,
     );
+    if (!context.mounted) return;
     await sync.syncNow();
+    if (!context.mounted) return;
     await onRefresh();
     if (context.mounted)
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            status == 'TERMINADO' ? 'Pedido listo.' : 'Pedido cancelado.',
-          ),
-        ),
+      showActionMessage(
+        context,
+        status == 'TERMINADO' ? 'Pedido listo.' : 'Pedido cancelado.',
       );
   }
 }
@@ -1061,67 +1302,42 @@ class Sale extends StatefulWidget {
 
 class _SaleState extends State<Sale> {
   final cart = <String, int>{};
-  final selectedModifiers = <String, Set<String>>{};
+  final selectedAdditions = <String, List<Map<String, Object?>>>{};
   String? selectedCategory;
   String? localOrderRequestId;
   String? message;
   bool busy = false;
-  List<Map<String, dynamic>> modifiers(CachedProduct product) {
-    try {
-      return (jsonDecode(product.modifiersJson) as List<dynamic>)
-          .whereType<Map<String, dynamic>>()
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
   int unitPrice(CachedProduct product) {
-    final selected = selectedModifiers[product.productId] ?? const <String>{};
-    return product.price +
-        modifiers(product)
-            .where((m) => selected.contains(m['id']))
-            .fold<int>(0, (sum, m) => sum + (m['price'] as num? ?? 0).round());
+    final additions = selectedAdditions[product.productId] ?? const [];
+    if (additions.isEmpty) return product.price;
+    return (additions.last['final_price'] as num?)?.round() ?? product.price;
   }
 
-  Future<void> chooseModifiers(CachedProduct product) async {
-    final options = modifiers(product);
-    if (options.isEmpty) return;
-    final selected = {...?selectedModifiers[product.productId]};
-    final result = await showDialog<Set<String>>(
+  Future<void> addInventoryAddition(CachedProduct product) async {
+    final inventory = await widget.database.allCachedIngredients();
+    if (!mounted) return;
+    final available = inventory.where((item) => item.quantity > 0).toList();
+    if (available.isEmpty) {
+      showActionMessage(
+        context,
+        'No hay insumos con existencia para agregar.',
+        error: true,
+      );
+      return;
+    }
+    final result = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, dialogSet) => AlertDialog(
-          title: Text('Adiciones · ${product.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: options.map((m) {
-              final id = m['id'].toString();
-              return CheckboxListTile(
-                value: selected.contains(id),
-                title: Text(m['name'].toString()),
-                subtitle: Text(cash(m['price'])),
-                onChanged: (v) => dialogSet(
-                  () => v == true ? selected.add(id) : selected.remove(id),
-                ),
-              );
-            }).toList(),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Volver'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, selected),
-              child: const Text('Guardar'),
-            ),
-          ],
-        ),
+      builder: (_) => InventoryAdditionDialog(
+        productName: product.name,
+        ingredients: available,
+        initialFinalPrice: unitPrice(product),
+        productQuantity: cart[product.productId] ?? 1,
       ),
     );
-    if (result != null)
-      setState(() => selectedModifiers[product.productId] = result);
+    if (result == null || !mounted) return;
+    setState(() {
+      selectedAdditions.putIfAbsent(product.productId, () => []).add(result);
+    });
   }
 
   Future<void> checkout(List<CachedProduct> products) async {
@@ -1151,15 +1367,14 @@ class _SaleState extends State<Sale> {
                 (entry) => <String, Object?>{
                   'product_id': entry.key,
                   'quantity': entry.value,
-                  'modifier_ids':
-                      (selectedModifiers[entry.key] ?? const <String>{})
-                          .toList(),
+                  'inventory_additions':
+                      selectedAdditions[entry.key] ?? const [],
                 },
               )
               .toList(),
         });
         cart.clear();
-        selectedModifiers.clear();
+        selectedAdditions.clear();
         localOrderRequestId = null;
         if (mounted) Navigator.pop(context, true);
       } catch (e) {
@@ -1193,8 +1408,7 @@ class _SaleState extends State<Sale> {
                 'product_id': e.key,
                 'quantity': e.value,
                 'notes': '',
-                'modifier_ids': (selectedModifiers[e.key] ?? const <String>{})
-                    .toList(),
+                'inventory_additions': selectedAdditions[e.key] ?? const [],
               },
             )
             .toList(),
@@ -1208,6 +1422,7 @@ class _SaleState extends State<Sale> {
         note: '',
       );
       cart.clear();
+      selectedAdditions.clear();
       await widget.sync.syncNow();
       final syncEvent = await widget.database.syncEvent(saleId);
       await widget.onSaleSaved?.call();
@@ -1234,21 +1449,29 @@ class _SaleState extends State<Sale> {
       stream: widget.database.watchCatalog(),
       builder: (context, s) {
         final products = s.data ?? const <CachedProduct>[];
+        final saleProducts = products
+            .where(
+              (product) =>
+                  !product.category.trim().toLowerCase().contains('adicion'),
+            )
+            .toList();
         final categories =
-            products
+            saleProducts
                 .map((product) => product.category.trim())
                 .where((category) => category.isNotEmpty)
                 .toSet()
                 .toList()
               ..sort();
         final visibleProducts = selectedCategory == null
-            ? products
-            : products.where((p) => p.category == selectedCategory).toList();
+            ? saleProducts
+            : saleProducts
+                  .where((p) => p.category == selectedCategory)
+                  .toList();
         if (selectedCategory != null &&
             !categories.contains(selectedCategory)) {
           selectedCategory = null;
         }
-        final total = products
+        final total = saleProducts
             .where((p) => cart.containsKey(p.productId))
             .fold<int>(0, (n, p) => n + unitPrice(p) * cart[p.productId]!);
         return Column(
@@ -1301,6 +1524,10 @@ class _SaleState extends State<Sale> {
             Expanded(
               child: products.isEmpty
                   ? const EmptyCard('Conéctate para descargar el catálogo.')
+                  : saleProducts.isEmpty
+                  ? const EmptyCard(
+                      'No hay productos de venta. Las adiciones salen directamente de los insumos y se agregan desde cada producto.',
+                    )
                   : visibleProducts.isEmpty
                   ? const EmptyCard('No hay productos en esta categoría.')
                   : ListView.builder(
@@ -1316,31 +1543,40 @@ class _SaleState extends State<Sale> {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            subtitle: Text(
-                              p.category +
-                                  ' · ' +
-                                  cash(unitPrice(p)) +
-                                  (selectedModifiers[p.productId]?.isNotEmpty ==
-                                          true
-                                      ? ' · adiciones seleccionadas'
-                                      : ''),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${p.category} · ${cash(unitPrice(p))}'
+                                  '${selectedAdditions[p.productId]?.isNotEmpty == true ? '\nAdiciones: ${selectedAdditions[p.productId]!.map((item) => '${item['quantity']} ${item['unit']} ${item['name']}').join(', ')}' : ''}',
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => addInventoryAddition(p),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('Agregar adición'),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ],
                             ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (modifiers(p).isNotEmpty)
-                                  IconButton(
-                                    onPressed: () => chooseModifiers(p),
-                                    icon: const Icon(Icons.tune, color: orange),
-                                  ),
                                 IconButton(
                                   onPressed: qty == 0
                                       ? null
-                                      : () => setState(
-                                          () => qty == 1
-                                              ? cart.remove(p.productId)
-                                              : cart[p.productId] = qty - 1,
-                                        ),
+                                      : () => setState(() {
+                                          if (qty == 1) {
+                                            cart.remove(p.productId);
+                                            selectedAdditions.remove(
+                                              p.productId,
+                                            );
+                                          } else {
+                                            cart[p.productId] = qty - 1;
+                                          }
+                                        }),
                                   icon: const Icon(Icons.remove_circle_outline),
                                 ),
                                 Text(qty.toString()),
@@ -1367,7 +1603,7 @@ class _SaleState extends State<Sale> {
                 child: FilledButton(
                   onPressed: busy || cart.isEmpty
                       ? null
-                      : () => checkout(products),
+                      : () => checkout(saleProducts),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(50),
                   ),
@@ -1385,6 +1621,139 @@ class _SaleState extends State<Sale> {
         );
       },
     ),
+  );
+}
+
+class InventoryAdditionDialog extends StatefulWidget {
+  const InventoryAdditionDialog({
+    super.key,
+    required this.productName,
+    required this.ingredients,
+    required this.initialFinalPrice,
+    required this.productQuantity,
+  });
+
+  final String productName;
+  final List<CachedIngredient> ingredients;
+  final int initialFinalPrice;
+  final int productQuantity;
+
+  @override
+  State<InventoryAdditionDialog> createState() =>
+      _InventoryAdditionDialogState();
+}
+
+class _InventoryAdditionDialogState extends State<InventoryAdditionDialog> {
+  late final price = TextEditingController(
+    text: widget.initialFinalPrice.toString(),
+  );
+  final quantity = TextEditingController(text: '1');
+  late String? ingredientId = widget.ingredients.first.ingredientId;
+  String? error;
+
+  @override
+  void dispose() {
+    price.dispose();
+    quantity.dispose();
+    super.dispose();
+  }
+
+  void add() {
+    final selected = widget.ingredients
+        .where((item) => item.ingredientId == ingredientId)
+        .toList();
+    final finalPrice = int.tryParse(price.text.trim());
+    final amount = double.tryParse(quantity.text.trim());
+    if (selected.isEmpty ||
+        amount == null ||
+        amount <= 0 ||
+        amount * widget.productQuantity > selected.first.quantity ||
+        (selected.first.unit == 'UNIDAD' && amount % 1 != 0) ||
+        finalPrice == null ||
+        finalPrice < 0) {
+      setState(
+        () => error = 'Revisa la cantidad disponible y el precio final.',
+      );
+      return;
+    }
+    final ingredient = selected.first;
+    Navigator.pop(context, <String, Object?>{
+      'ingredient_id': ingredient.ingredientId,
+      'name': ingredient.name,
+      'unit': ingredient.unit,
+      'quantity': amount,
+      'final_price': finalPrice,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Agregar adición · ${widget.productName}'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            value: ingredientId,
+            decoration: const InputDecoration(
+              labelText: 'Insumo del inventario',
+            ),
+            items: widget.ingredients
+                .map(
+                  (item) => DropdownMenuItem(
+                    value: item.ingredientId,
+                    child: Text('${item.name} · ${item.quantity} ${item.unit}'),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) => setState(() {
+              ingredientId = value;
+              final item = widget.ingredients
+                  .where((ingredient) => ingredient.ingredientId == value)
+                  .first;
+              quantity.text = item.quantity < 1
+                  ? item.quantity.toString()
+                  : '1';
+              error = null;
+            }),
+          ),
+          const SizedBox(height: 8),
+          if (ingredientId != null)
+            TextField(
+              controller: quantity,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText:
+                    'Cantidad a agregar (${widget.ingredients.where((item) => item.ingredientId == ingredientId).first.unit})',
+              ),
+            ),
+          if (ingredientId != null)
+            const Text('La cantidad se aplica por cada unidad del producto.'),
+          TextField(
+            controller: price,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Precio final del producto con esta adición',
+              prefixText: '\$ ',
+            ),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(error!, style: const TextStyle(color: Colors.red)),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Volver'),
+      ),
+      FilledButton(onPressed: add, child: const Text('Agregar')),
+    ],
   );
 }
 
@@ -1646,10 +2015,14 @@ class Cash extends StatefulWidget {
     required this.database,
     required this.api,
     required this.sync,
+    required this.role,
+    required this.isActive,
   });
   final PosDatabase database;
   final ApiClient api;
   final SyncCoordinator sync;
+  final String role;
+  final bool isActive;
   @override
   State<Cash> createState() => _CashState();
 }
@@ -1750,20 +2123,58 @@ class _CashExpenseDialogState extends State<CashExpenseDialog> {
 
 class _CashState extends State<Cash> {
   String? message;
+  String? signedInUserId;
   late Future<Map<String, dynamic>> dashboardFuture;
+  Timer? dashboardRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     dashboardFuture = widget.api.dashboard();
+    widget.api.userId.then((id) {
+      if (!mounted) return;
+      if (widget.isActive) {
+        setState(() => signedInUserId = id);
+      } else {
+        signedInUserId = id;
+      }
+    });
+    updatePolling();
+  }
+
+  Future<Map<String, dynamic>> loadSharedDashboard() async {
+    final data = await widget.api.dashboard();
+    await widget.database.cacheSharedShift(
+      data['open_shift'] as Map<String, dynamic>?,
+    );
+    if (mounted && widget.isActive) setState(() {});
+    return data;
+  }
+
+  void updatePolling() {
+    dashboardRefreshTimer?.cancel();
+    dashboardRefreshTimer = null;
+    if (!widget.isActive) return;
+    dashboardRefreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) {
+        setState(() => dashboardFuture = loadSharedDashboard());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    dashboardRefreshTimer?.cancel();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant Cash oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Shell rebuilds its IndexedStack when navigating back to Caja or after a
-    // sale is saved. Re-fetch so the turn summary does not stay stale.
-    dashboardFuture = widget.api.dashboard();
+    if (oldWidget.isActive != widget.isActive) {
+      updatePolling();
+      if (widget.isActive) dashboardFuture = loadSharedDashboard();
+    }
   }
 
   Widget cashSummaryLine(String label, String value, {bool bold = false}) =>
@@ -1785,36 +2196,18 @@ class _CashState extends State<Cash> {
       );
 
   Future<int?> amount(String title) async {
-    final c = TextEditingController();
-    return showDialog<int>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: c,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            prefixText: '\$ ',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, int.tryParse(c.text)),
-            child: const Text('Continuar'),
-          ),
-        ],
-      ),
+    final value = await textInputDialog(
+      context,
+      title: title,
+      keyboardType: TextInputType.number,
+      actionLabel: 'Continuar',
     );
+    return int.tryParse(value ?? '');
   }
 
   Future<void> open() async {
     final opening = await amount('Base inicial en efectivo');
-    if (opening == null) return;
+    if (opening == null || !mounted) return;
     final user = await widget.api.userId ?? 'env-admin';
     final shift = const Uuid().v4();
     await widget.database.saveShift(
@@ -1831,7 +2224,7 @@ class _CashState extends State<Cash> {
     if (mounted) {
       setState(() {
         message = 'Turno abierto con base de ${cash(opening)}';
-        dashboardFuture = widget.api.dashboard();
+        dashboardFuture = loadSharedDashboard();
       });
     }
   }
@@ -1853,38 +2246,20 @@ class _CashState extends State<Cash> {
     if (mounted) {
       setState(() {
         message = 'Gasto registrado.';
-        dashboardFuture = widget.api.dashboard();
+        dashboardFuture = loadSharedDashboard();
       });
     }
   }
 
   Future<void> addBase(LocalShift shift) async {
     final value = await amount('Aporte adicional de base');
-    if (value == null || value < 1) return;
-    final note = TextEditingController();
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Motivo del aporte'),
-        content: TextField(
-          controller: note,
-          decoration: const InputDecoration(
-            hintText: 'Ej. cambio inicial adicional',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Volver'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, note.text.trim()),
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+    if (value == null || value < 1 || !mounted) return;
+    final reason = await textInputDialog(
+      context,
+      title: 'Motivo del aporte',
+      hint: 'Ej. cambio inicial adicional',
     );
-    if (reason == null || reason.isEmpty) return;
+    if (reason == null || reason.isEmpty || !mounted) return;
     await widget.database.enqueue('cash_movement', {
       'shift_id': shift.shiftId,
       'movement_type': 'APORTE_BASE',
@@ -1895,16 +2270,16 @@ class _CashState extends State<Cash> {
     if (mounted) {
       setState(() {
         message = 'Aporte de base registrado.';
-        dashboardFuture = widget.api.dashboard();
+        dashboardFuture = loadSharedDashboard();
       });
     }
   }
 
   Future<void> closeShift(LocalShift shift) async {
     final countedCash = await amount('Efectivo contado');
-    if (countedCash == null) return;
+    if (countedCash == null || !mounted) return;
     final transfer = await amount('Transferencias contadas');
-    if (transfer == null) return;
+    if (transfer == null || !mounted) return;
     await widget.database.enqueue('shift_close', {
       'shift_id': shift.shiftId,
       'counted_cash': countedCash,
@@ -1918,13 +2293,22 @@ class _CashState extends State<Cash> {
         message = result == null
             ? 'Cierre guardado. Se calculará cuando el teléfono se conecte.'
             : 'Cierre sincronizado · diferencia efectivo (contado − esperado): ${cash(result['difference_cash'])} · transferencia: ${cash(result['difference_transfer'])}.';
-        dashboardFuture = widget.api.dashboard();
+        dashboardFuture = loadSharedDashboard();
       });
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Caja y turnos')),
+    appBar: AppBar(
+      title: const Text('Caja y turnos'),
+      actions: [
+        IconButton(
+          tooltip: 'Actualizar cajas',
+          onPressed: () => setState(() => dashboardFuture = loadSharedDashboard()),
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
     body: FutureBuilder<LocalShift?>(
       future: widget.database.getOpenShift(),
       builder: (context, s) {
@@ -1932,6 +2316,47 @@ class _CashState extends State<Cash> {
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
+            FutureBuilder<Map<String, dynamic>>(
+              future: dashboardFuture,
+              builder: (context, dashboard) {
+                final shifts = dashboard.data?['open_shifts'] as List<dynamic>? ?? const [];
+                if (shifts.isEmpty) return const SizedBox.shrink();
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Cajas abiertas · se actualiza cada 15 segundos',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        ...shifts.map((value) {
+                          final row = value as Map<String, dynamic>;
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.point_of_sale, color: green),
+                            title: Text(row['user_name']?.toString() ?? 'Usuario'),
+                            subtitle: Text(
+                              'Ventas ${cash(row['ventas_total'])} · Transferencia neta ${cash(row['transferencia_neta'])}',
+                            ),
+                            trailing: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                const Text('Efectivo esperado', style: TextStyle(fontSize: 10)),
+                                Text(cash(row['efectivo_esperado']), style: const TextStyle(fontWeight: FontWeight.w800)),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
             if (message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -1944,7 +2369,7 @@ class _CashState extends State<Cash> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      shift == null ? 'Caja cerrada' : 'Turno abierto',
+                      shift == null ? 'Caja cerrada' : 'Caja compartida abierta',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
@@ -1969,11 +2394,21 @@ class _CashState extends State<Cash> {
                         icon: const Icon(Icons.add_circle_outline),
                         label: const Text('Aportar a la base'),
                       ),
-                      FilledButton.icon(
-                        onPressed: () => closeShift(shift),
-                        icon: const Icon(Icons.lock),
-                        label: const Text('Cerrar turno · hacer cuadre'),
-                      ),
+                      if (widget.role == 'ADMIN' ||
+                          shift.userId == signedInUserId)
+                        FilledButton.icon(
+                          onPressed: () => closeShift(shift),
+                          icon: const Icon(Icons.lock),
+                          label: const Text('Cerrar turno · hacer cuadre'),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                            'El turno lo abrió otro usuario. Solo quien lo abrió o ADMIN puede cerrarlo.',
+                            style: TextStyle(color: Colors.black54),
+                          ),
+                        ),
                     ],
                   ],
                 ),
@@ -2215,8 +2650,7 @@ class More extends StatelessWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) =>
-                    Reports(api: api, database: database, sync: sync),
+                builder: (_) => Reports(api: api, database: database, sync: sync, role: role),
               ),
             ),
           ),
@@ -2274,8 +2708,10 @@ class _InventoryState extends State<Inventory> {
         note.isEmpty ||
         (type == 'inventory_purchase' &&
             (totalCost <= 0 || totalCost % 1 != 0))) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Revisa cantidad, costo y motivo.')),
+      showActionMessage(
+        context,
+        'Revisa cantidad, costo y motivo.',
+        error: true,
       );
       return;
     }
@@ -2298,9 +2734,7 @@ class _InventoryState extends State<Inventory> {
                 ? 'Compra ingresada; el pago de ${cash(totalCost)} quedó como gasto en caja (${payMode == 'EFECTIVO' ? 'efectivo' : 'transferencia'}).'
                 : 'Compra ingresada al inventario sin afectar la caja.'
           : 'Movimiento guardado.';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(status)));
+      showActionMessage(context, status);
     }
   }
 
@@ -2329,8 +2763,10 @@ class _InventoryState extends State<Inventory> {
                   item.name,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
+                isThreeLine: true,
                 subtitle: Text(
-                  'Mínimo ' + item.minimum.toString() + ' ' + item.unit,
+                  'Disponible: ${item.quantity} ${item.unit}\n'
+                  'Mínimo: ${item.minimum} ${item.unit}',
                 ),
                 trailing: widget.role == 'ADMIN'
                     ? PopupMenuButton<String>(
@@ -2350,13 +2786,7 @@ class _InventoryState extends State<Inventory> {
                           ),
                         ],
                       )
-                    : Text(
-                        item.quantity.toString() + ' ' + item.unit,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: low ? Colors.red : green,
-                        ),
-                      ),
+                    : null,
               ),
             );
           },
@@ -2542,6 +2972,17 @@ class AdminPage extends StatelessWidget {
           onTap: () => ingredientDialog(context, api, onRefresh),
         ),
         ListTileCard(
+          title: 'Recetas existentes',
+          subtitle: 'Consultar ingredientes y editar cantidades',
+          icon: Icons.menu_book_outlined,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => RecipeListPage(database: database, api: api),
+            ),
+          ),
+        ),
+        ListTileCard(
           title: 'Asignar receta a producto',
           subtitle: 'Fijar insumos y cantidades por producto',
           icon: Icons.restaurant_menu,
@@ -2553,8 +2994,8 @@ class AdminPage extends StatelessWidget {
           ),
         ),
         ListTileCard(
-          title: 'Crear modificador o adición',
-          subtitle: 'Configurar precio extra y productos disponibles',
+          title: 'Configurar adiciones desde insumos',
+          subtitle: 'Elige el insumo, el precio extra y los productos',
           icon: Icons.add_circle_outline,
           onTap: () => Navigator.push(
             context,
@@ -2571,6 +3012,106 @@ class AdminPage extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class ProductEditDialog extends StatefulWidget {
+  const ProductEditDialog({super.key, required this.product});
+
+  final Map<String, dynamic> product;
+
+  @override
+  State<ProductEditDialog> createState() => _ProductEditDialogState();
+}
+
+class _ProductEditDialogState extends State<ProductEditDialog> {
+  late final name = TextEditingController(
+    text: widget.product['name'].toString(),
+  );
+  late final category = TextEditingController(
+    text: widget.product['category'].toString(),
+  );
+  late final description = TextEditingController(
+    text: widget.product['description'].toString(),
+  );
+  late final price = TextEditingController(
+    text: widget.product['price'].toString(),
+  );
+  final reason = TextEditingController();
+
+  @override
+  void dispose() {
+    name.dispose();
+    category.dispose();
+    description.dispose();
+    price.dispose();
+    reason.dispose();
+    super.dispose();
+  }
+
+  void save() {
+    final parsedPrice = int.tryParse(price.text.trim());
+    if (name.text.trim().isEmpty ||
+        category.text.trim().isEmpty ||
+        parsedPrice == null ||
+        reason.text.trim().isEmpty) {
+      showActionMessage(
+        context,
+        'Completa los datos y el motivo.',
+        error: true,
+      );
+      return;
+    }
+    Navigator.pop(context, <String, Object?>{
+      'id': widget.product['id'],
+      'name': name.text.trim(),
+      'category': category.text.trim(),
+      'description': description.text.trim(),
+      'price': parsedPrice,
+      'active':
+          widget.product['active'] == true || widget.product['active'] == 1,
+      'reason': reason.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Editar producto'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: name,
+            decoration: const InputDecoration(labelText: 'Nombre'),
+          ),
+          TextField(
+            controller: category,
+            decoration: const InputDecoration(labelText: 'Categoría'),
+          ),
+          TextField(
+            controller: description,
+            decoration: const InputDecoration(labelText: 'Descripción'),
+          ),
+          TextField(
+            controller: price,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Precio'),
+          ),
+          TextField(
+            controller: reason,
+            decoration: const InputDecoration(labelText: 'Motivo del cambio'),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(onPressed: save, child: const Text('Guardar')),
+    ],
   );
 }
 
@@ -2591,33 +3132,15 @@ class _ProductManagementState extends State<ProductManagement> {
   void reload() => setState(() => products = widget.api.adminProducts());
 
   Future<void> pause(Map<String, dynamic> product) async {
-    final reason = TextEditingController();
-    final note = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(
-          (product['active'] == 1 || product['active'] == true)
-              ? 'Desactivar producto'
-              : 'Activar producto',
-        ),
-        content: TextField(
-          controller: reason,
-          decoration: const InputDecoration(labelText: 'Motivo obligatorio'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Volver'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, reason.text.trim()),
-            child: const Text('Confirmar'),
-          ),
-        ],
-      ),
+    final note = await textInputDialog(
+      context,
+      title: (product['active'] == 1 || product['active'] == true)
+          ? 'Desactivar producto'
+          : 'Activar producto',
+      label: 'Motivo obligatorio',
+      actionLabel: 'Confirmar',
     );
-    reason.dispose();
-    if (note == null || note.isEmpty) return;
+    if (note == null || note.isEmpty || !mounted) return;
     try {
       await widget.api.createProduct({
         'id': product['id'],
@@ -2628,97 +3151,30 @@ class _ProductManagementState extends State<ProductManagement> {
         'active': !(product['active'] == 1 || product['active'] == true),
         'reason': note,
       });
+      if (!mounted) return;
       reload();
       await widget.onRefresh();
     } catch (e) {
-      if (mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) showActionMessage(context, e.toString(), error: true);
     }
   }
 
   Future<void> edit(Map<String, dynamic> product) async {
-    final name = TextEditingController(text: product['name'].toString());
-    final category = TextEditingController(
-      text: product['category'].toString(),
-    );
-    final description = TextEditingController(
-      text: product['description'].toString(),
-    );
-    final price = TextEditingController(text: product['price'].toString());
-    final reason = TextEditingController();
-    await showDialog<void>(
+    final values = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Editar producto'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Nombre'),
-              ),
-              TextField(
-                controller: category,
-                decoration: const InputDecoration(labelText: 'Categoría'),
-              ),
-              TextField(
-                controller: description,
-                decoration: const InputDecoration(labelText: 'Descripción'),
-              ),
-              TextField(
-                controller: price,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Precio'),
-              ),
-              TextField(
-                controller: reason,
-                decoration: const InputDecoration(
-                  labelText: 'Motivo del cambio',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await widget.api.createProduct({
-                  'id': product['id'],
-                  'name': name.text.trim(),
-                  'category': category.text.trim(),
-                  'description': description.text.trim(),
-                  'price': int.tryParse(price.text),
-                  'active': product['active'] == true || product['active'] == 1,
-                  'reason': reason.text.trim(),
-                });
-                if (c.mounted) Navigator.pop(c);
-                reload();
-                await widget.onRefresh();
-              } catch (e) {
-                if (c.mounted)
-                  ScaffoldMessenger.of(
-                    c,
-                  ).showSnackBar(SnackBar(content: Text(e.toString())));
-              }
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+      builder: (_) => ProductEditDialog(product: product),
     );
-    name.dispose();
-    category.dispose();
-    description.dispose();
-    price.dispose();
-    reason.dispose();
+    if (values == null || !mounted) return;
+    try {
+      await widget.api.createProduct(values);
+      if (!mounted) return;
+      reload();
+      await widget.onRefresh();
+    } catch (e) {
+      if (mounted) {
+        showActionMessage(context, e.toString(), error: true);
+      }
+    }
   }
 
   @override
@@ -2772,89 +3228,156 @@ class ModifierPage extends StatefulWidget {
 }
 
 class _ModifierPageState extends State<ModifierPage> {
-  final name = TextEditingController(),
-      price = TextEditingController(text: '0');
+  final price = TextEditingController(text: '0');
   final selected = <String>{};
+  String? selectedIngredientId;
   String? message;
   bool busy = false;
   @override
   void dispose() {
-    name.dispose();
     price.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Modificadores')),
-    body: StreamBuilder<List<CachedProduct>>(
-      stream: widget.database.watchCatalog(),
+    appBar: AppBar(title: const Text('Adiciones desde inventario')),
+    body: StreamBuilder<List<CachedIngredient>>(
+      stream: widget.database.watchIngredients(),
       builder: (context, s) {
-        final products = s.data ?? const <CachedProduct>[];
-        return ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(
-                labelText: 'Nombre · extra queso, sin cebolla',
-              ),
-            ),
-            TextField(
-              controller: price,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Precio extra (puede ser 0)',
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Disponible para',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            ...products.map(
-              (p) => CheckboxListTile(
-                value: selected.contains(p.productId),
-                title: Text(p.name),
-                onChanged: (v) => setState(
-                  () => v == true
-                      ? selected.add(p.productId)
-                      : selected.remove(p.productId),
+        final ingredients = s.data ?? const <CachedIngredient>[];
+        return StreamBuilder<List<CachedProduct>>(
+          stream: widget.database.watchCatalog(),
+          builder: (context, productsSnapshot) {
+            final products = productsSnapshot.data ?? const <CachedProduct>[];
+            CachedIngredient? chosen;
+            for (final item in ingredients) {
+              if (item.ingredientId == selectedIngredientId) chosen = item;
+            }
+            return ListView(
+              padding: const EdgeInsets.all(14),
+              children: [
+                const Text(
+                  'Las adiciones se configuran desde insumos y descuentan esa existencia cuando se venden.',
                 ),
-              ),
-            ),
-            if (message != null) Text(message!),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      if (name.text.trim().isEmpty || selected.isEmpty) {
-                        setState(
-                          () => message =
-                              'Escribe el nombre y selecciona al menos un producto.',
-                        );
-                        return;
-                      }
-                      setState(() => busy = true);
-                      try {
-                        await widget.api.saveModifier({
-                          'name': name.text.trim(),
-                          'price_extra': int.tryParse(price.text) ?? 0,
-                          'product_ids': selected.toList(),
-                          'ingredients': [],
-                          'reason': 'Creación inicial',
-                        });
-                        if (mounted)
-                          setState(() => message = 'Modificador guardado.');
-                      } catch (e) {
-                        if (mounted) setState(() => message = e.toString());
-                      } finally {
-                        if (mounted) setState(() => busy = false);
-                      }
-                    },
-              child: Text(busy ? 'Guardando…' : 'Guardar modificador'),
-            ),
-          ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value:
+                      ingredients.any(
+                        (item) => item.ingredientId == selectedIngredientId,
+                      )
+                      ? selectedIngredientId
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Insumo de la adición',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: ingredients
+                      .map(
+                        (item) => DropdownMenuItem(
+                          value: item.ingredientId,
+                          child: Text(
+                            '${item.name} · ${item.quantity} ${item.unit} disponibles',
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() {
+                    selectedIngredientId = value;
+                    message = null;
+                  }),
+                ),
+                if (chosen != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Cada adición descuenta exactamente 1 ${chosen.unit} de ${chosen.name}.',
+                    ),
+                  ),
+                TextField(
+                  controller: price,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Precio extra que paga el cliente',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Disponible para estos productos',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                ...products.map(
+                  (product) => CheckboxListTile(
+                    value: selected.contains(product.productId),
+                    title: Text(product.name),
+                    onChanged: (value) => setState(
+                      () => value == true
+                          ? selected.add(product.productId)
+                          : selected.remove(product.productId),
+                    ),
+                  ),
+                ),
+                if (message != null) Text(message!),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final extraPrice = int.tryParse(price.text.trim());
+                          if (chosen == null ||
+                              extraPrice == null ||
+                              extraPrice < 0 ||
+                              selected.isEmpty) {
+                            showActionMessage(
+                              context,
+                              'Elige un insumo, un precio y al menos un producto.',
+                              error: true,
+                            );
+                            return;
+                          }
+                          setState(() => busy = true);
+                          try {
+                            await widget.api.saveModifier({
+                              'name': chosen.name,
+                              'price_extra': extraPrice,
+                              'product_ids': selected.toList(),
+                              'ingredients': [
+                                {
+                                  'ingredient_id': chosen.ingredientId,
+                                  'quantity': 1,
+                                },
+                              ],
+                              'reason':
+                                  'Adición vinculada directamente al insumo ${chosen.name}',
+                            });
+                            await widget.database.cacheCatalog(
+                              await widget.api.catalog(),
+                            );
+                            if (mounted) {
+                              setState(
+                                () => message =
+                                    'Adición guardada desde inventario.',
+                              );
+                              showActionMessage(
+                                context,
+                                'Adición guardada desde inventario.',
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted)
+                              showActionMessage(
+                                context,
+                                e.toString(),
+                                error: true,
+                              );
+                          } finally {
+                            if (mounted) setState(() => busy = false);
+                          }
+                        },
+                  child: Text(busy ? 'Guardando…' : 'Guardar adición'),
+                ),
+              ],
+            );
+          },
         );
       },
     ),
@@ -2866,111 +3389,243 @@ Future<void> ingredientDialog(
   ApiClient api,
   Future<void> Function() refresh,
 ) async {
-  final name = TextEditingController(),
-      quantity = TextEditingController(text: '0'),
-      minimum = TextEditingController(text: '0'),
-      cost = TextEditingController(text: '0'),
-      reason = TextEditingController(text: 'Existencia inicial');
-  String unit = 'UNIDAD';
-  await showDialog<void>(
+  final values = await showDialog<Map<String, Object?>>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setDialog) => AlertDialog(
-        title: const Text('Nuevo insumo'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Nombre'),
-              ),
-              DropdownButtonFormField<String>(
-                value: unit,
-                decoration: const InputDecoration(labelText: 'Unidad'),
-                items: const ['UNIDAD', 'G', 'KG', 'ML', 'L']
-                    .map((v) => DropdownMenuItem(value: v, child: Text(v)))
-                    .toList(),
-                onChanged: (v) => setDialog(() => unit = v ?? 'UNIDAD'),
-              ),
-              TextField(
-                controller: quantity,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Existencia inicial',
-                ),
-              ),
-              TextField(
-                controller: minimum,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Stock mínimo'),
-              ),
-              TextField(
-                controller: cost,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Costo por unidad de medida',
-                ),
-              ),
-              TextField(
-                controller: reason,
-                decoration: const InputDecoration(labelText: 'Motivo'),
-              ),
-            ],
-          ),
+    builder: (_) => const EntryDialog(
+      title: 'Nuevo insumo',
+      actionLabel: 'Guardar',
+      fields: [
+        EntryField('name', 'Nombre'),
+        EntryField(
+          'quantity',
+          'Existencia inicial',
+          initialValue: '0',
+          keyboardType: TextInputType.number,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await api.createIngredient({
-                  'name': name.text,
-                  'unit': unit,
-                  'quantity': double.tryParse(quantity.text),
-                  'minimum': double.tryParse(minimum.text),
-                  'unit_cost': double.tryParse(cost.text),
-                  'reason': reason.text,
-                });
-                await refresh();
-                if (context.mounted) Navigator.pop(context);
-              } catch (e) {
-                if (context.mounted)
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(e.toString())));
-              }
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+        EntryField(
+          'minimum',
+          'Stock mínimo',
+          initialValue: '0',
+          keyboardType: TextInputType.number,
+        ),
+        EntryField(
+          'unit_cost',
+          'Costo por unidad de medida',
+          initialValue: '0',
+          keyboardType: TextInputType.number,
+        ),
+        EntryField('reason', 'Motivo', initialValue: 'Existencia inicial'),
+      ],
+      choiceKey: 'unit',
+      choiceLabel: 'Unidad',
+      choices: ['UNIDAD', 'G', 'KG', 'ML', 'L'],
+      initialChoice: 'UNIDAD',
     ),
   );
-  name.dispose();
-  quantity.dispose();
-  minimum.dispose();
-  cost.dispose();
-  reason.dispose();
+  if (values == null || !context.mounted) return;
+  final ingredient = <String, Object?>{
+    ...values,
+    'quantity': double.tryParse(values['quantity']?.toString() ?? ''),
+    'minimum': double.tryParse(values['minimum']?.toString() ?? ''),
+    'unit_cost': double.tryParse(values['unit_cost']?.toString() ?? ''),
+  };
+  try {
+    await api.createIngredient(ingredient);
+    if (context.mounted) await refresh();
+  } catch (e) {
+    if (context.mounted) {
+      showActionMessage(context, e.toString(), error: true);
+    }
+  }
+}
+
+class RecipeListPage extends StatefulWidget {
+  const RecipeListPage({super.key, required this.database, required this.api});
+
+  final PosDatabase database;
+  final ApiClient api;
+
+  @override
+  State<RecipeListPage> createState() => _RecipeListPageState();
+}
+
+class _RecipeListPageState extends State<RecipeListPage> {
+  late Future<List<Map<String, Object?>>> recipes = widget.database
+      .recipeOverview();
+
+  Future<void> openEditor(String productId) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RecipePage(
+          database: widget.database,
+          api: widget.api,
+          initialProductId: productId,
+        ),
+      ),
+    );
+    if (mounted) setState(() => recipes = widget.database.recipeOverview());
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Recetas existentes'),
+      actions: [
+        IconButton(
+          tooltip: 'Actualizar',
+          onPressed: () =>
+              setState(() => recipes = widget.database.recipeOverview()),
+          icon: const Icon(Icons.refresh),
+        ),
+        IconButton(
+          tooltip: 'Crear receta',
+          onPressed: () =>
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      RecipePage(database: widget.database, api: widget.api),
+                ),
+              ).then((_) {
+                if (mounted)
+                  setState(() => recipes = widget.database.recipeOverview());
+              }),
+          icon: const Icon(Icons.add),
+        ),
+      ],
+    ),
+    body: FutureBuilder<List<Map<String, Object?>>>(
+      future: recipes,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) return EmptyCard(snapshot.error.toString());
+        final rows = snapshot.data ?? const <Map<String, Object?>>[];
+        if (rows.isEmpty) {
+          return EmptyCard(
+            'Todavía no hay recetas guardadas. Usa + para asignar la primera.',
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Text(
+              '${rows.length} recetas guardadas',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            ...rows.map((row) {
+              final ingredients = (row['ingredients'] as List)
+                  .whereType<Map<String, Object?>>()
+                  .toList();
+              final details = ingredients
+                  .map(
+                    (ingredient) =>
+                        '• ${ingredient['quantity']} ${ingredient['unit']} ${ingredient['name']}',
+                  )
+                  .join('\n');
+              return Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE7F3ED),
+                    child: Icon(Icons.restaurant_menu, color: green),
+                  ),
+                  title: Text(
+                    row['name'].toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('${row['category']}\n$details'),
+                  ),
+                  isThreeLine: true,
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => openEditor(row['product_id'].toString()),
+                ),
+              );
+            }),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class RecipePage extends StatefulWidget {
-  const RecipePage({super.key, required this.database, required this.api});
+  const RecipePage({
+    super.key,
+    required this.database,
+    required this.api,
+    this.initialProductId,
+  });
   final PosDatabase database;
   final ApiClient api;
+  final String? initialProductId;
   @override
   State<RecipePage> createState() => _RecipePageState();
 }
 
 class _RecipePageState extends State<RecipePage> {
-  String? productId;
+  late String? productId = widget.initialProductId;
+  String? loadedRecipeFor;
+  String? loadingRecipeFor;
   final Map<String, TextEditingController> amounts = {};
   final reason = TextEditingController();
   String? message;
   bool busy = false;
+
+  Future<void> loadRecipe(
+    String selectedProductId,
+    List<CachedIngredient> ingredients,
+  ) async {
+    if (loadedRecipeFor == selectedProductId ||
+        loadingRecipeFor == selectedProductId) {
+      return;
+    }
+    loadingRecipeFor = selectedProductId;
+    try {
+      final saved = await widget.database.recipeForProduct(selectedProductId);
+      if (!mounted || productId != selectedProductId) return;
+      final quantities = {
+        for (final row in saved) row.ingredientId: row.quantity,
+      };
+      for (final ingredient in ingredients) {
+        final controller = amounts.putIfAbsent(
+          ingredient.ingredientId,
+          TextEditingController.new,
+        );
+        final quantity = quantities[ingredient.ingredientId];
+        controller.text = quantity == null ? '' : quantity.toString();
+      }
+      setState(() {
+        loadedRecipeFor = selectedProductId;
+        reason.text = saved.isEmpty
+            ? 'Configuración inicial'
+            : 'Actualización de receta';
+        message = saved.isEmpty
+            ? 'Este producto no tiene receta. Agrega insumos para crearla.'
+            : 'Receta cargada. Edita las cantidades o deja vacío lo que quieras quitar.';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => message = 'No se pudo cargar la receta.');
+        showActionMessage(
+          context,
+          'No se pudo cargar la receta: $error',
+          error: true,
+        );
+      }
+    } finally {
+      if (loadingRecipeFor == selectedProductId) loadingRecipeFor = null;
+    }
+  }
+
   @override
   void dispose() {
     for (final c in amounts.values) {
@@ -2996,6 +3651,13 @@ class _RecipePageState extends State<RecipePage> {
                 'Primero crea productos e insumos para asignar recetas.',
               );
             productId ??= products.first.productId;
+            final selectedProductId = productId!;
+            if (loadedRecipeFor != selectedProductId &&
+                loadingRecipeFor != selectedProductId) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) loadRecipe(selectedProductId, ingredients);
+              });
+            }
             return ListView(
               padding: const EdgeInsets.all(14),
               children: [
@@ -3013,7 +3675,16 @@ class _RecipePageState extends State<RecipePage> {
                         ),
                       )
                       .toList(),
-                  onChanged: (v) => setState(() => productId = v),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() {
+                      productId = v;
+                      loadedRecipeFor = null;
+                      message = null;
+                      reason.clear();
+                    });
+                    loadRecipe(v, ingredients);
+                  },
                 ),
                 const SizedBox(height: 14),
                 Text(
@@ -3056,37 +3727,58 @@ class _RecipePageState extends State<RecipePage> {
                   onPressed: busy
                       ? null
                       : () async {
-                          final rows = amounts.entries
-                              .where(
-                                (e) =>
-                                    double.tryParse(e.value.text.trim()) !=
-                                        null &&
-                                    double.parse(e.value.text.trim()) > 0,
-                              )
-                              .map(
-                                (e) => {
-                                  'ingredient_id': e.key,
-                                  'quantity': double.parse(e.value.text.trim()),
-                                },
-                              )
+                          final rows = ingredients
+                              .map((ingredient) {
+                                final text =
+                                    amounts[ingredient.ingredientId]?.text
+                                        .trim() ??
+                                    '';
+                                final quantity = double.tryParse(text);
+                                if (quantity == null || quantity <= 0) {
+                                  return null;
+                                }
+                                return <String, Object?>{
+                                  'ingredient_id': ingredient.ingredientId,
+                                  'quantity': quantity,
+                                };
+                              })
+                              .whereType<Map<String, Object?>>()
                               .toList();
                           if (rows.isEmpty) {
                             setState(
                               () => message = 'Agrega por lo menos un insumo.',
+                            );
+                            showActionMessage(
+                              context,
+                              'Agrega por lo menos un insumo.',
+                              error: true,
                             );
                             return;
                           }
                           setState(() => busy = true);
                           try {
                             await widget.api.saveRecipe({
-                              'product_id': productId,
+                              'product_id': selectedProductId,
                               'ingredients': rows,
                               'reason': reason.text,
                             });
+                            await widget.database.replaceCachedRecipe(
+                              selectedProductId,
+                              rows,
+                            );
                             if (mounted)
-                              setState(() => message = 'Receta guardada.');
+                              showActionMessage(context, 'Receta guardada.');
                           } catch (e) {
-                            if (mounted) setState(() => message = e.toString());
+                            if (mounted) {
+                              setState(
+                                () => message = 'No se pudo guardar la receta.',
+                              );
+                              showActionMessage(
+                                context,
+                                e.toString(),
+                                error: true,
+                              );
+                            }
                           } finally {
                             if (mounted) setState(() => busy = false);
                           }
@@ -3107,113 +3799,59 @@ Future<void> productDialog(
   ApiClient api,
   Future<void> Function() refresh,
 ) async {
-  final n = TextEditingController(),
-      c = TextEditingController(),
-      p = TextEditingController();
-  await showDialog<void>(
+  final values = await showDialog<Map<String, Object?>>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Nuevo producto'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: n,
-            decoration: const InputDecoration(labelText: 'Nombre'),
-          ),
-          TextField(
-            controller: c,
-            decoration: const InputDecoration(labelText: 'Categoría'),
-          ),
-          TextField(
-            controller: p,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Precio'),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            try {
-              await api.createProduct({
-                'name': n.text,
-                'category': c.text,
-                'price': int.tryParse(p.text),
-                'reason': 'Alta de producto',
-              });
-              await refresh();
-              if (context.mounted) Navigator.pop(context);
-            } catch (e) {
-              if (context.mounted)
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(e.toString())));
-            }
-          },
-          child: const Text('Guardar'),
-        ),
+    builder: (_) => const EntryDialog(
+      title: 'Nuevo producto',
+      actionLabel: 'Guardar',
+      fields: [
+        EntryField('name', 'Nombre'),
+        EntryField('category', 'Categoría'),
+        EntryField('price', 'Precio', keyboardType: TextInputType.number),
       ],
     ),
   );
-  n.dispose();
-  c.dispose();
-  p.dispose();
+  if (values == null || !context.mounted) return;
+  final product = <String, Object?>{
+    ...values,
+    'price': int.tryParse(values['price']?.toString() ?? ''),
+    'reason': 'Alta de producto',
+  };
+  try {
+    await api.createProduct(product);
+    if (context.mounted) await refresh();
+  } catch (e) {
+    if (context.mounted) {
+      showActionMessage(context, e.toString(), error: true);
+    }
+  }
 }
 
 Future<void> userDialog(BuildContext context, ApiClient api) async {
-  final n = TextEditingController(), pin = TextEditingController();
-  await showDialog<void>(
+  final values = await showDialog<Map<String, Object?>>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Crear cajero'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: n,
-            decoration: const InputDecoration(labelText: 'Usuario'),
-          ),
-          TextField(
-            controller: pin,
-            keyboardType: TextInputType.number,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'PIN (4-8 números)'),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            try {
-              await api.createUser({
-                'name': n.text,
-                'pin': pin.text,
-                'role': 'CAJERO',
-              });
-              if (context.mounted) Navigator.pop(context);
-            } catch (e) {
-              if (context.mounted)
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(e.toString())));
-            }
-          },
-          child: const Text('Crear'),
+    builder: (_) => const EntryDialog(
+      title: 'Crear cajero',
+      actionLabel: 'Crear',
+      fields: [
+        EntryField('name', 'Usuario'),
+        EntryField(
+          'pin',
+          'PIN (4-8 números)',
+          keyboardType: TextInputType.number,
+          obscureText: true,
         ),
       ],
     ),
   );
-  n.dispose();
-  pin.dispose();
+  if (values == null || !context.mounted) return;
+  try {
+    await api.createUser({...values, 'role': 'CAJERO'});
+  } catch (e) {
+    if (context.mounted) {
+      showActionMessage(context, e.toString(), error: true);
+    }
+  }
 }
 
 class ManualSale extends StatefulWidget {
@@ -3378,10 +4016,12 @@ class Reports extends StatefulWidget {
     required this.api,
     required this.database,
     required this.sync,
+    required this.role,
   });
   final ApiClient api;
   final PosDatabase database;
   final SyncCoordinator sync;
+  final String role;
   @override
   State<Reports> createState() => _ReportsState();
 }
@@ -3404,6 +4044,48 @@ class _ReportsState extends State<Reports> {
         end = range.end;
       });
   }
+
+  Widget buildCashierTurn() => FutureBuilder<Map<String, dynamic>>(
+    future: widget.api.dashboard(),
+    builder: (context, s) {
+      if (s.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (s.hasError) return EmptyCard(s.error.toString());
+      final data = s.data ?? const <String, dynamic>{};
+      final summary = data['cash_summary'] as Map<String, dynamic>?;
+      if (summary == null) {
+        return const EmptyCard('No hay un turno abierto. Abre caja para consultar las ventas de tu turno.');
+      }
+      final cashSales = num.tryParse('${summary['ventas_efectivo'] ?? 0}') ?? 0;
+      final transferSales = num.tryParse('${summary['ventas_transferencia'] ?? 0}') ?? 0;
+      return ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Text('Resumen de tu turno', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: 2,
+            childAspectRatio: 1.45,
+            crossAxisSpacing: 9,
+            mainAxisSpacing: 9,
+            children: [
+              Metric(title: 'Ventas del turno', value: cash(cashSales + transferSales), icon: Icons.payments, color: green),
+              Metric(title: 'Efectivo', value: cash(cashSales), icon: Icons.payments_outlined, color: green),
+              Metric(title: 'Transferencias', value: cash(transferSales), icon: Icons.account_balance, color: Colors.blue),
+              Metric(title: 'Efectivo esperado', value: cash(summary['efectivo_esperado']), icon: Icons.point_of_sale, color: green),
+            ],
+          ),
+          Card(child: ListTile(title: const Text('Gastos en efectivo'), trailing: Text(cash(summary['gastos_efectivo'])))),
+          Card(child: ListTile(title: const Text('Gastos por transferencia'), trailing: Text(cash(summary['gastos_transferencia'])))),
+          Card(child: ListTile(title: const Text('Saldo neto por transferencia'), trailing: Text(cash(summary['transferencia_neta'])))),
+          const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('Este resumen corresponde únicamente a tu turno abierto. Los reportes del negocio están disponibles para ADMIN.'))),
+        ],
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -3430,14 +4112,14 @@ class _ReportsState extends State<Reports> {
           },
           icon: const Icon(Icons.add_circle_outline),
         ),
-        IconButton(
+        if (widget.role == 'ADMIN') IconButton(
           onPressed: chooseRange,
           tooltip: 'Filtrar fechas',
           icon: const Icon(Icons.date_range),
         ),
       ],
     ),
-    body: FutureBuilder<Map<String, dynamic>>(
+    body: widget.role != 'ADMIN' ? buildCashierTurn() : FutureBuilder<Map<String, dynamic>>(
       future: widget.api.reports(start: day(start), end: day(end)),
       builder: (context, s) {
         if (s.connectionState != ConnectionState.done)
